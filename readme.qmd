@@ -1,0 +1,350 @@
+---
+title: "Is Catholic Mass Attendance Really Falling?"
+author: "Ely McRae"
+format: gfm
+execute:
+  warning: false
+jupyter: python3
+---
+
+## Introduction
+
+I am doing this project because I am a serious, practicing Catholic, and I am interested in data on the state of the Church, both by itself and in relation to other religions. I want to understand where the Church stands today. I also hope to draw some conclusions about what I can do for it and to better understand the people in my own life.
+
+A common claim is that Catholics do not go to Mass like they used to. The question for this project is: is Catholic Mass attendance really falling, and why?
+
+A drop could come from a few different places, so I check them one at a time:
+
+1. Are there just fewer Catholics?
+2. Are Catholics going to Mass less?
+3. Is it only Catholics, or is everyone going less?
+4. Is it each new generation?
+5. Are people leaving the Church?
+6. Do the ones who stopped going still pray?
+
+At the end, I use a model to test what I found.
+
+## Data
+
+The data comes from the General Social Survey (GSS), which NORC at the University of Chicago has run since 1972. Each row is one person in one survey year, and each survey is a new group of people.
+
+The full file has 75,699 people and 6,943 columns. I only load the seven I need:
+
+- `year`: survey year
+- `relig`: religion now
+- `relig16`: religion the person was raised in
+- `attend`: how often they attend religious services
+- `pray`: how often they pray
+- `age`: age
+- `cohort`: year of birth
+
+The file is too big for GitHub. You can download it from the [GSS website](https://gss.norc.org/get-the-data/stata.html) (the 1972-2024 cumulative Stata file) and unzip it in this folder.
+
+Let's load the data and look at the first few rows.
+
+```{python}
+import pandas as pd
+import seaborn as sns
+import matplotlib.pyplot as plt
+
+# Load only the columns I need
+gss = pd.read_stata('GSS_stata/gss7224_r3a.dta', columns=['year', 'relig', 'relig16', 'attend', 'pray', 'age', 'cohort'])
+
+# Look at the first rows
+print(gss.head())
+```
+
+## Cleaning
+
+Every column loads as a category, even the numbers, so I fix that first. `year` just needs to be a number.
+
+```{python}
+# Make year a number
+gss['year'] = gss['year'].astype(int)
+```
+
+`age` stores anyone 89 or older as the text "89 or older," so I remove the words and treat them as 89. `cohort` (birth year) just needs to be a number.
+
+```{python}
+# Fix age
+gss['age'] = gss['age'].astype(str).str.replace(' or older', '').astype(float)
+
+# Make birth year a number
+gss['cohort'] = gss['cohort'].astype(float)
+```
+
+I drop anyone missing religion, attendance, age, or birth year. Then I make religion text and birth year a whole number.
+
+```{python}
+# Drop missing rows
+gss = gss.dropna(subset=['relig', 'attend', 'age', 'cohort'])
+
+# Make religion text
+gss['relig'] = gss['relig'].astype(str)
+
+# Make birth year a whole number
+gss['cohort'] = gss['cohort'].astype(int)
+
+# Check rows and columns
+gss.shape
+```
+
+That leaves 73,943 people, which means 1,756 were dropped.
+
+`attend` is words, not numbers. Let's see how many people gave each answer.
+
+```{python}
+# Count each answer
+gss['attend'].value_counts()
+```
+
+I make a `weekly` column that is True for "every week" or "several times a week." For a Catholic, that is keeping the Sunday obligation, so "nearly every week" does not count. From here on, weekly means at least weekly.
+
+```{python}
+# Make weekly column
+gss['weekly'] = gss['attend'].isin(['every week', 'several times a week'])
+```
+
+Last, I make two columns for grouping: the decade of the survey and the decade the person was born.
+
+```{python}
+# Make decade column
+gss['decade'] = gss['year'] // 10 * 10
+
+# Make birth decade column
+gss['birth_decade'] = gss['cohort'] // 10 * 10
+```
+
+## Are There Just Fewer Catholics?
+
+Let's start with the simplest explanation. Maybe Mass looks emptier because there are fewer Catholics.
+
+```{python}
+# Make catholic column
+gss['catholic'] = gss['relig'] == 'catholic'
+
+# Share Catholic by decade
+gss.groupby('decade')['catholic'].mean()
+```
+
+There are slightly fewer. About 25% of Americans were Catholic in the 1970s and about 21% in the 2020s, with most of the drop after 2010. Next I look only at people who still call themselves Catholic.
+
+## Are Catholics Going to Mass Less?
+
+I keep only Catholics, find the weekly rate for each year, and pull out the highest and lowest years.
+
+```{python}
+# Keep Catholics
+catholics = gss[gss['relig'] == 'catholic']
+
+# Weekly rate by year
+by_year = catholics.groupby('year')['weekly'].mean().reset_index()
+
+# Highest year
+print(by_year[by_year['weekly'] == by_year['weekly'].max()])
+```
+
+```{python}
+# Lowest year
+print(by_year[by_year['weekly'] == by_year['weekly'].min()])
+```
+
+The highest year is 1972, at 55%. The lowest is 2022, at 16%. Let's plot every year.
+
+```{python}
+# Plot weekly rate by year
+sns.lineplot(data=by_year, x='year', y='weekly')
+
+plt.title('Share of Catholics Attending at Least Weekly')
+
+plt.show()
+```
+
+1972 sits well above the years after it, so I group by decade to even out the jumps.
+
+```{python}
+# Weekly rate by decade
+catholics.groupby('decade')['weekly'].mean()
+```
+
+In the 1970s, 44% of Catholics went at least weekly. Now it is 19%, and the rate dropped in every decade. Attendance really is falling.
+
+## Is It Only Catholics?
+
+I compare Catholics with Protestants and Jews. Let's start with the overall weekly rate across all years.
+
+```{python}
+# Keep three religions
+three = gss[gss['relig'].isin(['catholic', 'protestant', 'jewish'])]
+
+# Weekly rate by religion
+three.groupby('relig')['weekly'].mean()
+```
+
+Over the whole fifty years, Catholics (31%) and Protestants (31%) look the same. That average hides what happened over time, so I plot each religion by year.
+
+```{python}
+# Weekly rate by year and religion
+by_relig = three.groupby(['year', 'relig'])['weekly'].mean().reset_index()
+
+# Plot with color by religion
+sns.lineplot(data=by_relig, x='year', y='weekly', hue='relig')
+
+plt.title('Share Attending at Least Weekly, by Religion')
+
+plt.show()
+```
+
+The Protestant line ends about where it started. The Catholic line starts above it and ends below it. The Jewish line jumps around because there are only about 40 Jewish respondents a year.
+
+To see exactly when the lines cross, I reshape the data so that each religion is its own column, and then I subtract.
+
+```{python}
+# One row per year, one column per religion
+wide = by_relig.pivot(index='year', columns='relig', values='weekly').reset_index()
+
+# Remove leftover column label
+wide.columns.name = None
+
+# Gap between Catholic and Protestant
+wide['gap'] = wide['catholic'] - wide['protestant']
+
+# First years Protestants were ahead
+print(wide[wide['gap'] < 0].head())
+```
+
+Catholics were ahead of Protestants every year until 1996. Since 2002, Protestants have been ahead every single year. Let's look at the most recent years.
+
+```{python}
+# Last five years
+print(wide.tail())
+```
+
+In the 2020s, Protestants are 8 to 11 points ahead. The drop is specific to Catholics.
+
+## Is It Each New Generation?
+
+Maybe each new generation goes less than the one before. I group Catholics by birth decade and count each group, because the oldest and youngest groups are small.
+
+```{python}
+# Weekly rate and count by birth decade
+print(catholics.groupby('birth_decade').agg({'weekly': ['mean', 'count']}))
+```
+
+```{python}
+# Weekly rate by birth decade
+by_birth = catholics.groupby('birth_decade')['weekly'].mean().reset_index()
+
+# Plot weekly rate by birth decade
+sns.barplot(data=by_birth, x='birth_decade', y='weekly')
+
+plt.title('Share of Catholics Attending at Least Weekly, by Decade Born')
+
+plt.show()
+```
+
+This is the clearest picture in the project. About 55% of Catholics born before 1930 went at least weekly. After that, it steps down every decade: 46% for the 1930s, 36% for the 1940s, 26% for the 1950s, 20% for the 1960s, and 16% for the 1970s. It levels off around 13% for the 1980s and 1990s. The 1880s and 2000s bars are only 9 and 88 people, so I do not read much into them.
+
+Each generation goes less than the one before it, and the older generations are passing away. Next I look at people who no longer call themselves Catholic.
+
+## Are People Leaving the Church?
+
+`relig16` is the religion a person was raised in. Anyone raised Catholic who is not Catholic now has left the Church.
+
+```{python}
+# Make left_church column
+gss['left_church'] = gss['relig'] != 'catholic'
+
+# Keep people raised Catholic
+raised = gss[gss['relig16'] == 'catholic']
+
+# Share who left by decade
+raised.groupby('decade')['left_church'].mean()
+```
+
+In the 1970s, 16% of people raised Catholic had left. In the 2020s, it is 41%, which is two out of every five. Let's see where they went.
+
+```{python}
+# Religion now for those who left
+raised[raised['left_church'] == True]['relig'].value_counts().head()
+```
+
+Most went nowhere: 47% now have no religion, and 41% became Protestant. This makes the attendance numbers look even worse, because the 19% weekly rate only counts people who stayed Catholic.
+
+## Do the Ones Who Stopped Going Still Pray?
+
+Going to Mass less could mean people stopped believing, or just stopped showing up. Prayer is one way to tell. The GSS only asked about prayer from 1983 on, and not every year, so this part uses a smaller group.
+
+```{python}
+# Make daily prayer column
+gss['daily'] = gss['pray'].isin(['several times a day', 'once a day'])
+
+# Keep Catholics who were asked
+prayer = gss[gss['relig'] == 'catholic'].dropna(subset=['pray'])
+
+# Check rows and columns
+prayer.shape
+```
+
+```{python}
+# Daily prayer rate, weekly or not
+prayer.groupby('weekly')['daily'].mean()
+```
+
+81% of weekly Catholics pray every day, which is no surprise. However, 48% of Catholics who do not go weekly still pray every day. This surprised me. A lot of them did not stop believing, even though they are not at Mass every week.
+
+## Putting It in a Model
+
+Older generations are also older people. Maybe people go to Mass more as they age, and the young ones will come back later. A model can test that.
+
+The outcome is yes or no (weekly or not), so I use logistic regression. I want to explain, not predict, so this is an inferential model. Let's start with age by itself.
+
+```{python}
+import statsmodels.api as sm
+
+# Make weekly 1 or 0
+gss['weekly_yes'] = gss['weekly'].apply(lambda x: 1 if x else 0)
+
+# Keep Catholics
+catholics = gss[gss['relig'] == 'catholic']
+
+# Logistic regression, age only
+model = sm.formula.logit('weekly_yes ~ age', data=catholics)
+
+# Fit the model
+fitted_model = model.fit()
+
+# Show results
+print(fitted_model.summary())
+```
+
+Age matters here. The coefficient is positive (0.026), and the p-value is basically zero, which means older Catholics are more likely to go weekly.
+
+Now I add birth year, so the model has to choose between how old you are and when you were born.
+
+```{python}
+# Logistic regression, birth year and age
+model = sm.formula.logit('weekly_yes ~ cohort + age', data=catholics)
+
+# Fit the model
+fitted_model = model.fit()
+
+# Show results
+print(fitted_model.summary())
+```
+
+Age disappears. Its coefficient drops to about zero (-0.001) with a p-value of 0.67, so age does nothing once birth year is in the model. Birth year is negative (-0.033), and its p-value is basically zero. Each later birth year lowers the odds of going weekly by about 3%.
+
+So people do not go to Mass more as they get older. What matters is when they were born, and I should not expect younger Catholics to come back just because they age.
+
+The pseudo R-squared is only 0.07, so birth year is far from the whole story for any one person. Still, the direction is clear.
+
+## Discussion
+
+Is Catholic Mass attendance really falling? Yes. The share of Catholics going at least weekly fell from 44% in the 1970s to 19% now, which is less than half of what it was.
+
+Having fewer Catholics is a small part of it, since the Catholic share only slipped from 25% to 21%. Church attendance in general did not collapse either, because Protestants ended about where they started. The biggest factor is generational: each generation of Catholics goes less than the one before, and the model says this is about birth year, not age. On top of that, two in five people raised Catholic are no longer Catholic. Still, almost half of non-weekly Catholics pray every day.
+
+There are a few limits. People tend to overstate how often they go to church, so the true numbers are probably lower. The question asks about "religious services," not Mass by name. I did not use the GSS survey weights, so these are rates for the people surveyed, not exact national numbers. The GSS changed how it collects answers in 2021, so the last three surveys may not line up perfectly with earlier ones. Last, birth year plus age equals survey year, so a model can only separate them so far.
+
+If I kept going, I would look at where the drop is biggest, such as by region or education, and at what Protestants born in the same years did.
